@@ -10,6 +10,19 @@
 > 仅用于访问**你自己的账号**，请遵守所在学校的规定及学习通用户协议，不得用于代刷、代考等违规用途。
 > 内部接口可能随超星改版而变化，如遇失效欢迎提 Issue。
 
+## 下载安装
+
+👉 **[前往 GitHub Releases 下载](https://github.com/Wuhu2425/xxt_student/releases/latest)**
+
+| 系统 | 下载文件 | 说明 |
+|---|---|---|
+| Android | [xxt_student-1.0.0-android.apk](https://github.com/Wuhu2425/xxt_student/releases/download/v1.0.0/xxt_student-1.0.0-android.apk) | Android 7.0+，通用 APK；安装时需允许「安装未知来源应用」 |
+| Windows | [xxt_student-1.0.0-windows-setup.exe](https://github.com/Wuhu2425/xxt_student/releases/download/v1.0.0/xxt_student-1.0.0-windows-setup.exe) | Windows 10/11 安装包，双击安装 |
+| macOS | [xxt_student-1.0.0-macos.dmg](https://github.com/Wuhu2425/xxt_student/releases/download/v1.0.0/xxt_student-1.0.0-macos.dmg) | macOS 12+，打开 DMG 后将应用拖入 Applications |
+| iOS | 暂未提供安装包 | 需自行使用 Xcode 编译安装 |
+
+> 安装提示：Windows / macOS 安装包为未签名测试版本，首次打开可能需要右键选择「打开」或在系统提示中确认继续；Android 安装时请允许安装未知来源应用。
+
 ## 功能特性
 
 - **登录**
