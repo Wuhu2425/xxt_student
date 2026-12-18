@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5B9CFF"/>
+      <stop offset="0.55" stop-color="#2E6BFF"/>
+      <stop offset="1" stop-color="#1A3BC2"/>
+    </linearGradient>
+    <linearGradient id="page" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#EAF2FF"/>
+    </linearGradient>
+    <linearGradient id="check" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4ADE80"/>
+      <stop offset="1" stop-color="#16A34A"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <circle cx="840" cy="160" r="240" fill="#FFFFFF" opacity="0.10"/>
+  <circle cx="160" cy="900" r="270" fill="#7DD3FC" opacity="0.12"/>
+
+  <!-- 作业本 -->
+  <rect x="258" y="228" width="500" height="584" rx="84" fill="#0B1F7A" opacity="0.22"/>
+  <rect x="318" y="170" width="420" height="540" rx="64" fill="#FFFFFF" opacity="0.35"/>
+  <rect x="252" y="202" width="500" height="584" rx="84" fill="url(#page)"/>
+  <rect x="318" y="300" width="250" height="44" rx="22" fill="#2563EB"/>
+  <rect x="318" y="392" width="368" height="34" rx="17" fill="#BFDBFE"/>
+  <rect x="318" y="460" width="310" height="34" rx="17" fill="#BFDBFE"/>
+  <rect x="318" y="528" width="230" height="34" rx="17" fill="#BFDBFE"/>
+
+  <!-- 完成对勾徽章 -->
+  <circle cx="700" cy="672" r="162" fill="#FFFFFF"/>
+  <circle cx="700" cy="672" r="128" fill="url(#check)"/>
+  <path d="M640 674 L686 720 L762 636" fill="none" stroke="#FFFFFF" stroke-width="38" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
