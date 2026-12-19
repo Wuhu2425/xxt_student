@@ -16,9 +16,9 @@
 
 | 系统 | 下载文件 | 说明 |
 |---|---|---|
-| Android | [xxt_student-1.0.3-android.apk](https://github.com/Wuhu2425/xxt_student/releases/download/v1.0.3/xxt_student-1.0.3-android.apk) | Android 7.0+，通用 APK；安装时需允许「安装未知来源应用」 |
-| Windows | 待补传（`xxt_student-1.0.3-windows-setup.exe`） | 1.0.3 Windows 安装包稍后补传；可暂用 [v1.0.1 安装包](https://github.com/Wuhu2425/xxt_student/releases/download/v1.0.1/xxt_student-1.0.1-windows-setup.exe) |
-| macOS | [xxt_student-1.0.3-macos.dmg](https://github.com/Wuhu2425/xxt_student/releases/download/v1.0.3/xxt_student-1.0.3-macos.dmg) | macOS 12+，打开 DMG 后将应用拖入 Applications |
+| Android | [xxt_student-1.0.4-android.apk](https://github.com/Wuhu2425/xxt_student/releases/download/v1.0.4/xxt_student-1.0.4-android.apk) | Android 7.0+，通用 APK；安装时需允许「安装未知来源应用」 |
+| Windows | 待补传（`xxt_student-1.0.4-windows-setup.exe`） | 1.0.4 Windows 安装包稍后补传；可暂用 [v1.0.1 安装包](https://github.com/Wuhu2425/xxt_student/releases/download/v1.0.1/xxt_student-1.0.1-windows-setup.exe) |
+| macOS | [xxt_student-1.0.4-macos.dmg](https://github.com/Wuhu2425/xxt_student/releases/download/v1.0.4/xxt_student-1.0.4-macos.dmg) | macOS 12+，打开 DMG 后将应用拖入 Applications |
 | iOS | 暂未提供安装包 | 需自行使用 Xcode 编译安装 |
 
 > 安装提示：Windows / macOS 安装包为未签名测试版本，首次打开可能需要右键选择「打开」或在系统提示中确认继续；Android 安装时请允许安装未知来源应用。
@@ -56,6 +56,7 @@
 - **检查更新**
   - **应用启动后自动静默检查** GitHub Releases 最新版本（仅发现新版本时弹窗，失败/已是最新不打扰）
   - 右上角菜单「检查更新」可手动检查；有新版时展示更新说明，点击「立即下载」会按当前系统自动下载对应的 Release 安装包（无对应平台资源时回退到 Release 页面）
+  - 优先使用 GitHub API；遇到匿名 API 限流（HTTP 403）时自动回退解析 GitHub Releases 页面，确保检查更新可用
 - **应用图标**
   - 矢量设计（SVG 源文件位于 `assets/icon/`），已生成 Android 自适应图标、iOS/macOS 全尺寸图标、Windows `.ico`
 
@@ -119,7 +120,7 @@ flutter build windows --release      # Windows（需在 Windows 机器上构建�
 flutter test
 ```
 
-当前包含 46 个单元测试，覆盖：
+当前包含 61 个单元测试，覆盖：
 
 - 登录参数 AES 加密
 - CookieJar 多域匹配 / Path / Secure / 过期处理
@@ -128,6 +129,7 @@ flutter test
 - 作答页表单解析（单选/多选/判断/填空/简答）与提交字段组合
 - 附件上传 HTML 片段生成与提交附件（含 textarea 内转义答案）解析
 - 富文本表格渲染（Widget 测试）
+- 检查更新版本比较、平台安装包匹配与 GitHub 网页兜底解析
 
 ## 已知限制
 
