@@ -22,6 +22,10 @@ class AssignmentListPage extends StatefulWidget {
 class _AssignmentListPageState extends State<AssignmentListPage> with SingleTickerProviderStateMixin {
   late final TabController _tabController = TabController(length: 3, vsync: this);
   Assignment? _selected;
+  bool _checkingUpdate = false;
+
+  /// 每次应用启动只自动检查一次更新。
+  static bool _autoUpdateChecked = false;
 
   static bool get _isDesktopPlatform =>
       Platform.isMacOS || Platform.isWindows || Platform.isLinux;
@@ -34,7 +38,15 @@ class _AssignmentListPageState extends State<AssignmentListPage> with SingleTick
       if (controller.assignments.isEmpty && !controller.loading && controller.error == null) {
         controller.refresh();
       }
+      _autoCheckUpdateOnce();
     });
+  }
+
+  /// 启动后静默检查更新：只有发现新版本才弹窗，失败或已是最新不打扰。
+  void _autoCheckUpdateOnce() {
+    if (_autoUpdateChecked) return;
+    _autoUpdateChecked = true;
+    _checkForUpdate(silent: true);
   }
 
   @override
@@ -43,116 +55,128 @@ class _AssignmentListPageState extends State<AssignmentListPage> with SingleTick
     super.dispose();
   }
 
-  Future<void> _checkForUpdate() async {
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => const AlertDialog(
-        content: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
-            SizedBox(width: 16),
-            Text('正在检查更新…'),
-          ],
-        ),
-      ),
-    );
-
-    UpdateCheckResult? result;
-    String? error;
+  Future<void> _checkForUpdate({bool silent = false}) async {
+    if (_checkingUpdate) return;
+    _checkingUpdate = true;
     try {
-      result = await UpdateService().checkForUpdate();
-    } catch (e) {
-      error = '$e';
-    }
-    if (!mounted) return;
-    Navigator.of(context, rootNavigator: true).pop();
-    if (error != null) {
-      await showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('检查更新'),
-          content: Text(error!),
-          actions: [
-            FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('知道了')),
-          ],
-        ),
-      );
-      return;
-    }
-
-    final current = result!.currentVersion;
-    final latest = result.latest;
-    if (latest == null) {
-      await showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('检查更新'),
-          content: Text('当前已是最新版本 v$current'),
-          actions: [
-            FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('好的')),
-          ],
-        ),
-      );
-      return;
-    }
-
-    final go = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('发现新版本 ${latest.tagName}'),
-        content: SizedBox(
-          width: 420,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '当前版本：v$current  →  最新版本：v${latest.version}',
-                style: Theme.of(ctx).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 10),
-              if (latest.notes.trim().isNotEmpty)
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 280),
-                  child: SingleChildScrollView(
-                    child: SelectableText(
-                      latest.notes.trim(),
-                      style: Theme.of(ctx).textTheme.bodyMedium?.copyWith(height: 1.45),
-                    ),
-                  ),
-                )
-              else
-                const Text('暂无更新说明'),
-            ],
+      if (!silent) {
+        showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => const AlertDialog(
+            content: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
+                SizedBox(width: 16),
+                Text('正在检查更新…'),
+              ],
+            ),
           ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('稍后再说')),
-          FilledButton.icon(
-            onPressed: () => Navigator.pop(ctx, true),
-            icon: const Icon(Icons.download_outlined),
-            label: const Text('前往下载'),
-          ),
-        ],
-      ),
-    );
-    if (go != true || !mounted) return;
-
-    final uri = Uri.tryParse(latest.releaseUrl);
-    if (uri == null) return;
-    try {
-      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-      if (!ok && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('无法打开浏览器，请手动访问：${latest.releaseUrl}')),
         );
       }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('打开链接失败：$e')));
+
+      UpdateCheckResult? result;
+      String? error;
+      try {
+        result = await UpdateService().checkForUpdate();
+      } catch (e) {
+        error = '$e';
       }
+      if (!mounted) return;
+      if (!silent) {
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+      if (error != null) {
+        if (silent) return; // 自动检查失败静默忽略
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('检查更新'),
+            content: Text(error!),
+            actions: [
+              FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('知道了')),
+            ],
+          ),
+        );
+        return;
+      }
+
+      final current = result!.currentVersion;
+      final latest = result.latest;
+      if (latest == null) {
+        if (silent) return;
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('检查更新'),
+            content: Text('当前已是最新版本 v$current'),
+            actions: [
+              FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('好的')),
+            ],
+          ),
+        );
+        return;
+      }
+
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('发现新版本 ${latest.tagName}'),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '当前版本：v$current  →  最新版本：v${latest.version}',
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 10),
+                if (latest.notes.trim().isNotEmpty)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 280),
+                    child: SingleChildScrollView(
+                      child: SelectableText(
+                        latest.notes.trim(),
+                        style: Theme.of(ctx).textTheme.bodyMedium?.copyWith(height: 1.45),
+                      ),
+                    ),
+                  )
+                else
+                  const Text('暂无更新说明'),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('稍后再说')),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(ctx, true),
+              icon: const Icon(Icons.download_outlined),
+              label: const Text('前往下载'),
+            ),
+          ],
+        ),
+      );
+      if (go != true || !mounted) return;
+
+      final uri = Uri.tryParse(latest.releaseUrl);
+      if (uri == null) return;
+      try {
+        final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+        if (!ok && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('无法打开浏览器，请手动访问：${latest.releaseUrl}')),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('打开链接失败：$e')));
+        }
+      }
+    } finally {
+      _checkingUpdate = false;
     }
   }
 
