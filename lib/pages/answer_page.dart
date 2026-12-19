@@ -21,6 +21,8 @@ class _AnswerPageState extends State<AnswerPage> {
   bool _loading = true;
   String? _error;
   bool _submitting = false;
+  bool _savingDraft = false;
+  bool _draftApplied = false;
 
   final Map<String, String> _singleChoice = {};
   final Map<String, Set<String>> _multiChoice = {};
@@ -58,6 +60,7 @@ class _AnswerPageState extends State<AnswerPage> {
       final form = await context.read<SessionController>().workService.fetchAnswerForm(widget.assignment);
       if (!mounted) return;
       _initControllers(form);
+      _applyInitialDraft(form);
       setState(() {
         _form = form;
         _loading = false;
@@ -81,6 +84,72 @@ class _AnswerPageState extends State<AnswerPage> {
           () => List.generate(q.blankCount, (_) => TextEditingController()),
         );
       }
+    }
+  }
+
+  /// 把页面中已暂存/已保存的作答回填到编辑状态（仅首次加载时执行）。
+  void _applyInitialDraft(AnswerForm form) {
+    if (_draftApplied) return;
+    _draftApplied = true;
+    final draft = form.initialDraft;
+    if (draft == null) return;
+    for (final q in form.questions) {
+      if (q.isSingle || q.isJudgement) {
+        final v = draft.choices[q.id];
+        if (v != null && v.isNotEmpty) _singleChoice[q.id] = v;
+      } else if (q.isMultiple) {
+        final v = draft.choices[q.id];
+        if (v != null && v.isNotEmpty) {
+          _multiChoice[q.id] = v.split('').where((e) => e.trim().isNotEmpty).toSet();
+        }
+      } else if (q.isCompletion) {
+        final vals = draft.blanks[q.id];
+        if (vals != null) {
+          final ctrls = _blankControllers[q.id] ?? const <TextEditingController>[];
+          for (var i = 0; i < ctrls.length && i < vals.length; i++) {
+            if (ctrls[i].text.isEmpty) ctrls[i].text = vals[i];
+          }
+        }
+      } else if (q.isEssay) {
+        final text = draft.essays[q.id];
+        final c = _essayControllers[q.id];
+        if (text != null && text.isNotEmpty && c != null && c.text.isEmpty) {
+          c.text = text;
+        }
+        final atts = draft.attachments[q.id];
+        if (atts != null && atts.isNotEmpty) {
+          _attachments[q.id] = List<AnswerAttachment>.of(atts);
+        }
+      }
+    }
+  }
+
+  /// 暂存草稿（pyFlag=1，不提交，下次打开作答页会回填）。
+  Future<void> _onSaveDraft() async {
+    final form = _form;
+    if (form == null || _submitting || _savingDraft) return;
+    if (form.unsupportedQuestions.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('该作业包含暂不支持的题型，无法暂存')),
+      );
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() => _savingDraft = true);
+    try {
+      final msg = await context
+          .read<SessionController>()
+          .workService
+          .submitAnswers(form, _buildDraft(form), saveOnly: true);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(msg.isNotEmpty ? '已暂存：$msg' : '已暂存，下次打开可继续作答')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('暂存失败：$e')));
+    } finally {
+      if (mounted) setState(() => _savingDraft = false);
     }
   }
 
@@ -261,12 +330,30 @@ class _AnswerPageState extends State<AnswerPage> {
           ? SafeArea(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                child: FilledButton.icon(
-                  onPressed: _submitting ? null : _onSubmit,
-                  icon: _submitting
-                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Icon(Icons.send_outlined),
-                  label: Text(_submitting ? '正在提交…' : '提交作业'),
+                child: Row(
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: (_submitting || _savingDraft) ? null : _onSaveDraft,
+                      icon: _savingDraft
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.save_outlined),
+                      label: Text(_savingDraft ? '暂存中…' : '暂存'),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: _submitting ? null : _onSubmit,
+                        icon: _submitting
+                            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Icon(Icons.send_outlined),
+                        label: Text(_submitting ? '正在提交…' : '提交作业'),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             )

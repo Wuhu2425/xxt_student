@@ -100,7 +100,9 @@ class AnswerQuestion {
 
   bool get isSingle => typeCode == '0';
   bool get isMultiple => typeCode == '1';
-  bool get isCompletion => typeCode == '2';
+
+  /// 填空题及其变体（2 普通填空 / 9、10 多空富文本填空变体）。
+  bool get isCompletion => const {'2', '9', '10'}.contains(typeCode);
   bool get isJudgement => typeCode == '3';
 
   /// 文本/富文本作答类（简答、名词解释、论述、计算等）。
@@ -119,11 +121,15 @@ class AnswerForm {
     this.uploadTimeStamp = '',
     this.uploadUid = '',
     this.uploadType = 'work',
+    this.initialDraft,
   });
 
   final String actionUrl;
   final Map<String, String> baseFields;
   final List<AnswerQuestion> questions;
+
+  /// 页面上已暂存/已保存的作答（用于重新打开时回填）。
+  final AnswerDraft? initialDraft;
 
   /// 附件上传所需参数（页面隐藏域 uploadEnc / uploadTimeStamp / userId / uploadtype）。
   final String uploadEnc;

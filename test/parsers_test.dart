@@ -614,6 +614,86 @@ void main() {
       expect(fields['answer1004'], contains('objectid="OBJ1"'));
       expect(fields['answer1004'], contains('ans-ued-img'));
     });
+
+    test('题型 9 / 10 按填空题处理并可提交（暂存 pyFlag=1）', () {
+      const html = '''
+      <form id="submitForm" action="/mooc-ans/work/addStudentWorkNewWeb?token=t">
+        <div class="singleQuesId" typeName="填空题" data="3001">
+          <h3 class="mark_name">1. <span class="colorShallow">(填空题)</span><p>空题一</p></h3>
+          <input type="hidden" name="answertype3001" value="9" />
+          <input type="hidden" name="tiankongsize3001" value="2">
+          <textarea name="answerEditor30011"></textarea>
+          <textarea name="answerEditor30012"></textarea>
+        </div>
+        <div class="singleQuesId" typeName="填空题" data="3002">
+          <h3 class="mark_name">2. <span class="colorShallow">(填空题)</span><p>空题二</p></h3>
+          <input type="hidden" name="answertype3002" value="10" />
+          <input type="hidden" name="tiankongsize3002" value="1">
+          <textarea name="answerEditor30021"></textarea>
+        </div>
+      </form>''';
+      final form = parseAnswerFormHtml(
+        html,
+        pageUri: Uri.parse('https://mooc1.chaoxing.com/mooc-ans/mooc2/work/dowork'),
+      );
+      expect(form.unsupportedQuestions, isEmpty);
+      expect(form.questions[0].isCompletion, true);
+      expect(form.questions[0].blankCount, 2);
+      expect(form.questions[1].isCompletion, true);
+      expect(form.questions[1].blankCount, 1);
+
+      final draft = AnswerDraft()
+        ..blanks['3001'] = ['甲', '乙']
+        ..blanks['3002'] = ['丙'];
+      final fields = WorkService.buildSubmitFields(form, draft);
+      expect(fields['answertype3001'], '9');
+      expect(fields['answerEditor30011'], '<p>甲</p>');
+      expect(fields['answerEditor30012'], '<p>乙</p>');
+      expect(fields['answertype3002'], '10');
+      expect(fields['answerEditor30021'], '<p>丙</p>');
+      expect(fields['pyFlag'], '');
+
+      final saved = WorkService.buildSubmitFields(form, draft, saveOnly: true);
+      expect(saved['pyFlag'], '1');
+    });
+
+    test('解析页面中已暂存/已保存的作答用于回填（选择/填空/简答+附件）', () {
+      const html = '''
+      <form id="submitForm" action="/x">
+        <div class="singleQuesId" typeName="单选题" data="1001">
+          <h3 class="mark_name">1. <span class="colorShallow">(单选题)</span><p>选择</p></h3>
+          <input type="hidden" name="answertype1001" value="0" />
+          <input type="hidden" name="answer1001" value="B" />
+          <div class="answerBg"><span class="num_option" data="A">A</span><div class="answer_p"><p>甲</p></div></div>
+          <div class="answerBg"><span class="num_option" data="B">B</span><div class="answer_p"><p>乙</p></div></div>
+        </div>
+        <div class="singleQuesId" typeName="填空题" data="1002">
+          <h3 class="mark_name">2. <span class="colorShallow">(填空题)</span><p>填空</p></h3>
+          <input type="hidden" name="answertype1002" value="9" />
+          <input type="hidden" name="tiankongsize1002" value="2">
+          <textarea name="answerEditor10021">&lt;p&gt;甲&lt;/p&gt;</textarea>
+          <textarea name="answerEditor10022">乙</textarea>
+        </div>
+        <div class="singleQuesId" typeName="简答题" data="1004">
+          <h3 class="mark_name">3. <span class="colorShallow">(简答题)</span><p>简答</p></h3>
+          <input type="hidden" name="answertype1004" value="4" />
+          <textarea id="answer1004" name="answer1004">&lt;p&gt;我的答案&lt;/p&gt;&lt;div class=&quot;editor-iframe&quot;&gt;&lt;iframe objectid=&quot;SUB9&quot; filename=&quot;附件.pdf&quot; filetype=&quot;pdf&quot; filesize=&quot;1.00K&quot;&gt;&lt;/iframe&gt;&lt;/div&gt;</textarea>
+        </div>
+      </form>''';
+      final form = parseAnswerFormHtml(
+        html,
+        pageUri: Uri.parse('https://mooc1.chaoxing.com/mooc-ans/mooc2/work/dowork'),
+      );
+      final draft = form.initialDraft!;
+      expect(draft.choices['1001'], 'B');
+      expect(draft.blanks['1002'], ['甲', '乙']);
+      expect(draft.essays['1004'], '我的答案');
+      final att = draft.attachments['1004']!.single;
+      expect(att.objectId, 'SUB9');
+      expect(att.name, '附件.pdf');
+      expect(att.fileType, 'pdf');
+      expect(att.size, 1024);
+    });
   });
 
   group('record parser', () {

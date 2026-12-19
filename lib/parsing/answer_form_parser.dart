@@ -59,7 +59,7 @@ AnswerForm parseAnswerFormHtml(String htmlText, {required Uri pageUri}) {
     }
 
     var blankCount = 1;
-    if (typeCode == '2') {
+    if (const {'2', '9', '10'}.contains(typeCode)) {
       final sizeInput = el.querySelector('input[name="tiankongsize$id"]');
       final parsed = int.tryParse((sizeInput?.attributes['value'] ?? '').trim());
       if (parsed != null && parsed > 0) blankCount = parsed;
@@ -88,7 +88,132 @@ AnswerForm parseAnswerFormHtml(String htmlText, {required Uri pageUri}) {
     uploadTimeStamp: _uploadValue(doc, htmlText, 'uploadTimeStamp', 'currentTime'),
     uploadUid: _uploadValue(doc, htmlText, 'userId', 'uid'),
     uploadType: _uploadValue(doc, htmlText, 'uploadtype', 'uploadType'),
+    initialDraft: _parseInitialDraft(doc, questions),
   );
+}
+
+/// 解析页面中已暂存/已保存的作答（用于重新打开作答页时回填）。
+AnswerDraft _parseInitialDraft(dom.Document doc, List<AnswerQuestion> questions) {
+  final draft = AnswerDraft();
+  for (final q in questions) {
+    if (q.isSingle || q.isMultiple || q.isJudgement) {
+      final input = doc.querySelector('input[name="answer${q.id}"]');
+      final val = (input?.attributes['value'] ?? '').trim();
+      if (val.isNotEmpty) draft.choices[q.id] = val;
+    } else if (q.isCompletion) {
+      final blanks = <String>[];
+      for (var i = 1; i <= q.blankCount; i++) {
+        String? raw;
+        final el1 = doc.querySelector(
+          'textarea[id="answerEditor${q.id}$i"], textarea[name="answerEditor${q.id}$i"], '
+          'input[name="answerEditor${q.id}$i"]',
+        );
+        if (el1 != null) {
+          raw = el1.localName == 'textarea' ? el1.text : el1.attributes['value'];
+        }
+        if (raw == null || raw.trim().isEmpty) {
+          final el2 = doc.querySelector(
+            'input[name="answer${q.id}_${i - 1}"], textarea[name="answer${q.id}_${i - 1}"]',
+          );
+          if (el2 != null) {
+            raw = el2.localName == 'textarea' ? el2.text : el2.attributes['value'];
+          }
+        }
+        blanks.add(_htmlToPlainText(raw ?? ''));
+      }
+      if (blanks.any((e) => e.isNotEmpty)) draft.blanks[q.id] = blanks;
+    } else if (q.isEssay) {
+      final el = doc.querySelector(
+        'textarea#answer${q.id}, textarea[name="answer${q.id}"], input[name="answer${q.id}"]',
+      );
+      final raw = (el != null && el.localName == 'textarea')
+          ? el.text
+          : (el?.attributes['value'] ?? '');
+      final content = raw.trim();
+      if (content.isEmpty) continue;
+      final text = _htmlToPlainText(content);
+      if (text.isNotEmpty) draft.essays[q.id] = text;
+      final atts = _extractSavedAttachments(content);
+      if (atts.isNotEmpty) draft.attachments[q.id] = atts;
+    }
+  }
+  return draft;
+}
+
+String _htmlToPlainText(String html) {
+  if (html.isEmpty) return '';
+  if (!html.contains('<') && !html.contains('&')) return html.trim();
+  final prepared = html
+      .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
+      .replaceAll(RegExp(r'</p\s*>', caseSensitive: false), '\n')
+      .replaceAll(RegExp(r'</div\s*>', caseSensitive: false), '\n');
+  final fragment = html_parser.parseFragment(prepared);
+  final text = fragment.text ?? '';
+  return text
+      .replaceAll('\u00a0', ' ')
+      .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+      .trim();
+}
+
+List<AnswerAttachment> _extractSavedAttachments(String answerHtml) {
+  final result = <AnswerAttachment>[];
+  final seen = <String>{};
+  try {
+    final doc = html_parser.parse(answerHtml);
+    for (final el in doc.querySelectorAll('[objectid], [data-objectid]')) {
+      final objectId = (el.attributes['objectid'] ?? el.attributes['data-objectid'] ?? '').trim();
+      if (objectId.isEmpty || !seen.add(objectId)) continue;
+      var name = (el.attributes['filename'] ?? el.attributes['title'] ?? '').trim();
+      var fileType = (el.attributes['filetype'] ?? '').trim().toLowerCase();
+      if (fileType.startsWith('.')) fileType = fileType.substring(1);
+      if (fileType.isEmpty) {
+        final idx = name.lastIndexOf('.');
+        if (idx >= 0 && idx < name.length - 1) fileType = name.substring(idx + 1).toLowerCase();
+      }
+      if (name.isEmpty) name = '附件_$objectId';
+      final size = _parseHumanSize(el.attributes['filesize'] ?? '');
+      result.add(AnswerAttachment(
+        objectId: objectId,
+        name: name,
+        fileType: fileType.isEmpty ? 'bin' : fileType,
+        size: size,
+      ));
+    }
+    // 已上传的图片附件（<img class="ans-ued-img" src=".../star4/{objectid}/origin.ext">）
+    for (final img in doc.querySelectorAll('img')) {
+      final src = (img.attributes['src'] ?? '').trim();
+      final m = RegExp(r'/star4/([0-9a-zA-Z]+)/origin\.([a-zA-Z0-9]+)').firstMatch(src);
+      if (m == null) continue;
+      final objectId = m.group(1)!;
+      if (!seen.add(objectId)) continue;
+      final ext = m.group(2)!.toLowerCase();
+      result.add(AnswerAttachment(
+        objectId: objectId,
+        name: '图片.$ext',
+        fileType: ext,
+        size: 0,
+      ));
+    }
+  } catch (_) {
+    // 解析失败时忽略预填附件
+  }
+  return result;
+}
+
+int _parseHumanSize(String raw) {
+  final m = RegExp(r'([\d.]+)\s*([KMG]?B?)', caseSensitive: false).firstMatch(raw.trim());
+  if (m == null) return 0;
+  final value = double.tryParse(m.group(1) ?? '') ?? 0;
+  final unit = (m.group(2) ?? '').toUpperCase();
+  var mult = 1.0;
+  if (unit.startsWith('K')) {
+    mult = 1024;
+  } else if (unit.startsWith('M')) {
+    mult = 1024 * 1024;
+  } else if (unit.startsWith('G')) {
+    mult = 1024 * 1024 * 1024;
+  }
+  return (value * mult).round();
 }
 
 /// 读取附件上传所需参数：优先隐藏 input#id 的 value，其次页面 JS 变量 window["key"]。
@@ -145,6 +270,8 @@ String _typeNameFor(String code) {
     case '1':
       return '多选题';
     case '2':
+    case '9':
+    case '10':
       return '填空题';
     case '3':
       return '判断题';

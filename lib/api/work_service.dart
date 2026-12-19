@@ -527,10 +527,15 @@ class WorkService {
   }
 
   /// 组合作业提交表单字段（纯函数，便于单测）。
-  static Map<String, String> buildSubmitFields(AnswerForm form, AnswerDraft draft) {
+  /// [saveOnly] 为 true 时表示暂存草稿（不提交，pyFlag=1）。
+  static Map<String, String> buildSubmitFields(
+    AnswerForm form,
+    AnswerDraft draft, {
+    bool saveOnly = false,
+  }) {
     final fields = <String, String>{...form.baseFields};
     fields['answerwqbid'] = '${form.questions.map((q) => q.id).join(',')},';
-    fields['pyFlag'] = '';
+    fields['pyFlag'] = saveOnly ? '1' : '';
     for (final q in form.questions) {
       fields['answertype${q.id}'] = q.typeCode;
       if (q.isSingle || q.isMultiple || q.isJudgement) {
@@ -550,9 +555,13 @@ class WorkService {
     return fields;
   }
 
-  /// 提交作业答案。
-  Future<String> submitAnswers(AnswerForm form, AnswerDraft draft) async {
-    final fields = buildSubmitFields(form, draft);
+  /// 提交作业答案（[saveOnly] 为 true 时仅暂存草稿，不提交）。
+  Future<String> submitAnswers(
+    AnswerForm form,
+    AnswerDraft draft, {
+    bool saveOnly = false,
+  }) async {
+    final fields = buildSubmitFields(form, draft, saveOnly: saveOnly);
 
     var submitUrl = form.actionUrl.isNotEmpty
         ? form.actionUrl
@@ -562,6 +571,7 @@ class WorkService {
       'formType': 'post',
       'saveStatus': '1',
       'version': '1',
+      if (saveOnly) 'pyFlag': '1',
     });
 
     final resp = await http.request(
