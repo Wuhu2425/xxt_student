@@ -16,9 +16,9 @@
 
 | 系统 | 下载文件 | 说明 |
 |---|---|---|
-| Android | [xxt_student-1.0.1-android.apk](https://github.com/Wuhu2425/xxt_student/releases/download/v1.0.1/xxt_student-1.0.1-android.apk) | Android 7.0+，通用 APK；安装时需允许「安装未知来源应用」 |
-| Windows | [xxt_student-1.0.1-windows-setup.exe](https://github.com/Wuhu2425/xxt_student/releases/download/v1.0.1/xxt_student-1.0.1-windows-setup.exe) | Windows 10/11 安装包，双击安装 |
-| macOS | [xxt_student-1.0.1-macos.dmg](https://github.com/Wuhu2425/xxt_student/releases/download/v1.0.1/xxt_student-1.0.1-macos.dmg) | macOS 12+，打开 DMG 后将应用拖入 Applications |
+| Android | [xxt_student-1.0.2-android.apk](https://github.com/Wuhu2425/xxt_student/releases/download/v1.0.2/xxt_student-1.0.2-android.apk) | Android 7.0+，通用 APK；安装时需允许「安装未知来源应用」 |
+| Windows | 待补传（`xxt_student-1.0.2-windows-setup.exe`） | 1.0.2 Windows 安装包稍后补传；可暂用 [v1.0.1 安装包](https://github.com/Wuhu2425/xxt_student/releases/download/v1.0.1/xxt_student-1.0.1-windows-setup.exe) |
+| macOS | [xxt_student-1.0.2-macos.dmg](https://github.com/Wuhu2425/xxt_student/releases/download/v1.0.2/xxt_student-1.0.2-macos.dmg) | macOS 12+，打开 DMG 后将应用拖入 Applications |
 | iOS | 暂未提供安装包 | 需自行使用 Xcode 编译安装 |
 
 > 安装提示：Windows / macOS 安装包为未签名测试版本，首次打开可能需要右键选择「打开」或在系统提示中确认继续；Android 安装时请允许安装未知来源应用。
