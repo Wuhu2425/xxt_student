@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 import 'package:provider/provider.dart';
@@ -7,10 +8,11 @@ import '../state/session_controller.dart';
 
 /// 渲染题干/选项的富文本 HTML：文字、换行、图片、表格（超星图片需要 Referer）。
 class HtmlContent extends StatelessWidget {
-  const HtmlContent(this.html, {super.key, this.style});
+  const HtmlContent(this.html, {super.key, this.style, this.textAlign = TextAlign.start});
 
   final String html;
   final TextStyle? style;
+  final TextAlign textAlign;
 
   @override
   Widget build(BuildContext context) {
@@ -37,7 +39,10 @@ class HtmlContent extends StatelessWidget {
     void flush() {
       _trimEdges(spans);
       if (spans.isNotEmpty) {
-        blocks.add(Text.rich(TextSpan(style: style, children: List<InlineSpan>.of(spans))));
+        blocks.add(Text.rich(
+          TextSpan(style: style, children: List<InlineSpan>.of(spans)),
+          textAlign: textAlign,
+        ));
         spans.clear();
       }
     }
@@ -187,7 +192,26 @@ class HtmlContent extends StatelessWidget {
   }
 }
 
-/// 表格渲染：按行/单元格解析为 Flutter Table；支持单元格内文字、图片与嵌套 HTML。
+/// 表格中的单元格布局信息。
+class _TableCellSpec {
+  const _TableCellSpec({
+    required this.element,
+    required this.row,
+    required this.col,
+    required this.rowSpan,
+    required this.colSpan,
+    required this.textAlign,
+  });
+
+  final dom.Element element;
+  final int row;
+  final int col;
+  final int rowSpan;
+  final int colSpan;
+  final TextAlign textAlign;
+}
+
+/// 表格渲染：支持 rowspan / colspan、按单元格 width 属性分配列宽、居中排版。
 class _HtmlTable extends StatelessWidget {
   const _HtmlTable({required this.table, required this.style});
 
@@ -196,61 +220,147 @@ class _HtmlTable extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final rows = table.querySelectorAll('tr').where((tr) => _ownerTable(tr) == table).toList();
-    if (rows.isEmpty) {
+    final trs = table.querySelectorAll('tr').where((tr) => _ownerTable(tr) == table).toList();
+    if (trs.isEmpty) {
       return HtmlContent(table.innerHtml, style: style);
     }
 
-    final grid = <List<dom.Element?>>[];
-    var maxCols = 1;
-    for (final tr in rows) {
-      final cells = tr.nodes.whereType<dom.Element>().where((e) {
+    final specs = <_TableCellSpec>[];
+    final occupied = <String>{};
+    var maxCols = 0;
+    for (var r = 0; r < trs.length; r++) {
+      var c = 0;
+      final cells = trs[r].nodes.whereType<dom.Element>().where((e) {
         final t = (e.localName ?? '').toLowerCase();
         return t == 'td' || t == 'th';
-      }).toList();
-      if (cells.isEmpty) continue;
-      final expanded = <dom.Element?>[];
-      for (final c in cells) {
-        final colspan = int.tryParse((c.attributes['colspan'] ?? '').trim()) ?? 1;
-        expanded.add(c);
-        for (var i = 1; i < colspan.clamp(1, 8); i++) {
-          expanded.add(null);
+      });
+      for (final cell in cells) {
+        while (occupied.contains('$r,$c')) {
+          c++;
         }
+        final csRaw = int.tryParse((cell.attributes['colspan'] ?? '').trim()) ?? 1;
+        final rsRaw = int.tryParse((cell.attributes['rowspan'] ?? '').trim()) ?? 1;
+        final cs = csRaw.clamp(1, 50);
+        final rs = rsRaw.clamp(1, trs.length - r);
+        for (var rr = r; rr < r + rs; rr++) {
+          for (var cc = c; cc < c + cs; cc++) {
+            occupied.add('$rr,$cc');
+          }
+        }
+        specs.add(_TableCellSpec(
+          element: cell,
+          row: r,
+          col: c,
+          rowSpan: rs,
+          colSpan: cs,
+          textAlign: _detectAlign(cell),
+        ));
+        c += cs;
+        if (c > maxCols) maxCols = c;
       }
-      if (expanded.length > maxCols) maxCols = expanded.length;
-      grid.add(expanded);
     }
-    if (grid.isEmpty) {
+    if (specs.isEmpty) {
       return HtmlContent(table.innerHtml, style: style);
     }
+    if (maxCols < 1) maxCols = 1;
 
-    final borderColor = Theme.of(context).colorScheme.outlineVariant;
-    return Table(
-      defaultColumnWidth: const FlexColumnWidth(),
-      border: TableBorder.all(color: borderColor, width: 0.8),
-      children: grid.map((row) {
-        final cells = List<dom.Element?>.of(row);
-        while (cells.length < maxCols) {
-          cells.add(null);
-        }
-        return TableRow(
-          children: cells.map((cell) {
-            if (cell == null) return const SizedBox.shrink();
-            final isHeader = (cell.localName ?? '').toLowerCase() == 'th';
-            final cellStyle = style.copyWith(
-              fontWeight: isHeader ? FontWeight.bold : style.fontWeight,
-              fontSize: (style.fontSize ?? 14) * 0.92,
-              height: 1.35,
-            );
-            final cellHtml = cell.innerHtml.trim();
-            return Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              child: HtmlContent(cellHtml.isEmpty ? ' ' : cellHtml, style: cellStyle),
-            );
-          }).toList(),
-        );
-      }).toList(),
-    );
+    // 根据单元格 width 属性（或文字长度估算）计算各列相对宽度
+    final weights = List<double>.filled(maxCols, 0);
+    for (final spec in specs) {
+      final w = _estimateCellWidth(spec.element);
+      final per = w / spec.colSpan;
+      for (var c = spec.col; c < spec.col + spec.colSpan && c < maxCols; c++) {
+        if (per > weights[c]) weights[c] = per;
+      }
+    }
+    for (var c = 0; c < maxCols; c++) {
+      if (weights[c] < 24) weights[c] = 24;
+    }
+
+    return LayoutBuilder(builder: (context, constraints) {
+      final available =
+          constraints.maxWidth.isFinite ? constraints.maxWidth : weights.fold<double>(0, (a, b) => a + b);
+      final totalWeight = weights.fold<double>(0, (a, b) => a + b);
+      final scale = totalWeight > 0 ? available / totalWeight : 1.0;
+      final colWidths = weights.map((w) => w * scale).toList();
+
+      final cellStyle = style.copyWith(
+        fontSize: (style.fontSize ?? 14) * 0.9,
+        height: 1.35,
+      );
+      final children = <Widget>[];
+      for (final spec in specs) {
+        final rawHtml = spec.element.innerHtml.trim();
+        children.add(_TableCellSlot(
+          col: spec.col,
+          colSpan: spec.colSpan,
+          row: spec.row,
+          rowSpan: spec.rowSpan,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 28),
+              child: Align(
+                alignment: _alignmentFor(spec.textAlign),
+                child: HtmlContent(
+                  rawHtml.isEmpty ? ' ' : rawHtml,
+                  style: cellStyle,
+                  textAlign: spec.textAlign,
+                ),
+              ),
+            ),
+          ),
+        ));
+      }
+
+      return _HtmlTableGrid(
+        columnWidths: colWidths,
+        borderColor: Theme.of(context).colorScheme.outlineVariant,
+        children: children,
+      );
+    });
+  }
+
+  static Alignment _alignmentFor(TextAlign align) {
+    switch (align) {
+      case TextAlign.center:
+        return Alignment.center;
+      case TextAlign.right:
+      case TextAlign.end:
+        return Alignment.centerRight;
+      default:
+        return Alignment.centerLeft;
+    }
+  }
+
+  static TextAlign _detectAlign(dom.Element cell) {
+    final attr = (cell.attributes['align'] ?? '').trim().toLowerCase();
+    if (attr == 'center') return TextAlign.center;
+    if (attr == 'right') return TextAlign.right;
+    final combined = '${cell.attributes['style'] ?? ''} ${cell.innerHtml}'.toLowerCase();
+    if (combined.contains('text-align: center') || combined.contains('text-align:center')) {
+      return TextAlign.center;
+    }
+    if (combined.contains('text-align: right') || combined.contains('text-align:right')) {
+      return TextAlign.right;
+    }
+    return TextAlign.start;
+  }
+
+  static double _estimateCellWidth(dom.Element cell) {
+    final raw = cell.attributes['width'];
+    if (raw != null && raw.trim().isNotEmpty) {
+      final v = double.tryParse(raw.replaceAll(RegExp(r'[^0-9.]'), ''));
+      if (v != null && v > 0) return v;
+    }
+    final text = cell.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    var w = 18.0;
+    for (final rune in text.runes) {
+      w += rune > 255 ? 14.0 : 6.5;
+    }
+    if (w < 32) w = 32;
+    if (w > 220) w = 220;
+    return w;
   }
 
   /// 找到 tr 所属的直接 table（排除单元格内嵌套表格的 tr）。
@@ -261,6 +371,243 @@ class _HtmlTable extends StatelessWidget {
       p = p.parent;
     }
     return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 自定义表格布局 RenderObject：支持 rowspan/colspan 合并单元格
+// ---------------------------------------------------------------------------
+
+class _TableLayoutParentData extends ContainerBoxParentData<RenderBox> {
+  int col = 0;
+  int colSpan = 1;
+  int row = 0;
+  int rowSpan = 1;
+  double naturalHeight = 0;
+}
+
+class _TableCellSlot extends ParentDataWidget<_TableLayoutParentData> {
+  const _TableCellSlot({
+    required this.col,
+    required this.colSpan,
+    required this.row,
+    required this.rowSpan,
+    required super.child,
+  });
+
+  final int col;
+  final int colSpan;
+  final int row;
+  final int rowSpan;
+
+  @override
+  void applyParentData(RenderObject renderObject) {
+    final data = renderObject.parentData! as _TableLayoutParentData;
+    var needsLayout = false;
+    if (data.col != col) {
+      data.col = col;
+      needsLayout = true;
+    }
+    if (data.colSpan != colSpan) {
+      data.colSpan = colSpan;
+      needsLayout = true;
+    }
+    if (data.row != row) {
+      data.row = row;
+      needsLayout = true;
+    }
+    if (data.rowSpan != rowSpan) {
+      data.rowSpan = rowSpan;
+      needsLayout = true;
+    }
+    if (needsLayout) {
+      final parent = renderObject.parent;
+      if (parent is RenderObject) parent.markNeedsLayout();
+    }
+  }
+
+  @override
+  Type get debugTypicalAncestorWidgetClass => _HtmlTableGrid;
+}
+
+class _HtmlTableGrid extends MultiChildRenderObjectWidget {
+  const _HtmlTableGrid({
+    required this.columnWidths,
+    required this.borderColor,
+    required super.children,
+  });
+
+  final List<double> columnWidths;
+  final Color borderColor;
+
+  @override
+  _RenderHtmlTableGrid createRenderObject(BuildContext context) {
+    return _RenderHtmlTableGrid(columnWidths: columnWidths, borderColor: borderColor);
+  }
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderHtmlTableGrid renderObject) {
+    renderObject
+      ..columnWidths = columnWidths
+      ..borderColor = borderColor;
+  }
+}
+
+class _RenderHtmlTableGrid extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _TableLayoutParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _TableLayoutParentData> {
+  _RenderHtmlTableGrid({required List<double> columnWidths, required Color borderColor})
+      : _columnWidths = columnWidths,
+        _borderColor = borderColor;
+
+  List<double> _columnWidths;
+  Color _borderColor;
+
+  set columnWidths(List<double> value) {
+    if (_sameList(_columnWidths, value)) return;
+    _columnWidths = value;
+    markNeedsLayout();
+  }
+
+  set borderColor(Color value) {
+    if (_borderColor == value) return;
+    _borderColor = value;
+    markNeedsPaint();
+  }
+
+  static bool _sameList(List<double> a, List<double> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _TableLayoutParentData) {
+      child.parentData = _TableLayoutParentData();
+    }
+  }
+
+  @override
+  void performLayout() {
+    final cols = _columnWidths;
+    final totalWidth = cols.fold<double>(0, (a, b) => a + b);
+
+    var maxRow = 0;
+    var child = firstChild;
+    while (child != null) {
+      final data = child.parentData! as _TableLayoutParentData;
+      final end = data.row + data.rowSpan;
+      if (end > maxRow) maxRow = end;
+      child = data.nextSibling;
+    }
+    final rowHeights = List<double>.filled(maxRow < 1 ? 1 : maxRow, 0);
+
+    // 第一遍：按列宽约束布局，测量自然高度
+    child = firstChild;
+    while (child != null) {
+      final data = child.parentData! as _TableLayoutParentData;
+      final width = _spanCols(cols, data.col, data.colSpan);
+      child.layout(BoxConstraints.tightFor(width: width), parentUsesSize: true);
+      data.naturalHeight = child.size.height;
+      if (data.rowSpan <= 1 && data.row < rowHeights.length) {
+        if (data.naturalHeight > rowHeights[data.row]) {
+          rowHeights[data.row] = data.naturalHeight;
+        }
+      }
+      child = data.nextSibling;
+    }
+
+    // 处理跨行单元格：若跨越多行的高度之和不足，把差值补到最后一行
+    for (var pass = 0; pass < 2; pass++) {
+      child = firstChild;
+      while (child != null) {
+        final data = child.parentData! as _TableLayoutParentData;
+        if (data.rowSpan > 1) {
+          final start = data.row.clamp(0, rowHeights.length - 1);
+          final end = (data.row + data.rowSpan).clamp(start + 1, rowHeights.length);
+          var sum = 0.0;
+          for (var r = start; r < end; r++) {
+            sum += rowHeights[r];
+          }
+          if (data.naturalHeight > sum) {
+            rowHeights[end - 1] += data.naturalHeight - sum;
+          }
+        }
+        child = data.nextSibling;
+      }
+    }
+
+    // 第二遍：给每个单元格确定最终尺寸与位置
+    child = firstChild;
+    while (child != null) {
+      final data = child.parentData! as _TableLayoutParentData;
+      final width = _spanCols(cols, data.col, data.colSpan);
+      final height = _spanRows(rowHeights, data.row, data.rowSpan);
+      final safeHeight = height < 1 ? 1.0 : height;
+      child.layout(BoxConstraints.tightFor(width: width, height: safeHeight), parentUsesSize: true);
+      data.offset = Offset(
+        _prefixSum(cols, data.col),
+        _prefixSum(rowHeights, data.row),
+      );
+      child = data.nextSibling;
+    }
+
+    final totalHeight = rowHeights.fold<double>(0, (a, b) => a + b);
+    size = constraints.constrain(Size(totalWidth, totalHeight));
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    defaultPaint(context, offset);
+    final paint = Paint()
+      ..color = _borderColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.8;
+    var child = firstChild;
+    while (child != null) {
+      final data = child.parentData! as _TableLayoutParentData;
+      final rect = Rect.fromLTWH(
+        offset.dx + data.offset.dx,
+        offset.dy + data.offset.dy,
+        child.size.width,
+        child.size.height,
+      );
+      context.canvas.drawRect(rect, paint);
+      child = data.nextSibling;
+    }
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    return defaultHitTestChildren(result, position: position);
+  }
+
+  static double _spanCols(List<double> cols, int start, int span) {
+    var sum = 0.0;
+    for (var i = start; i < start + span && i < cols.length; i++) {
+      sum += cols[i];
+    }
+    return sum;
+  }
+
+  static double _spanRows(List<double> rows, int start, int span) {
+    var sum = 0.0;
+    for (var i = start; i < start + span && i < rows.length; i++) {
+      sum += rows[i];
+    }
+    return sum;
+  }
+
+  static double _prefixSum(List<double> values, int count) {
+    var sum = 0.0;
+    for (var i = 0; i < count && i < values.length; i++) {
+      sum += values[i];
+    }
+    return sum;
   }
 }
 
