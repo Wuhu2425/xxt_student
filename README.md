@@ -17,11 +17,13 @@
 | 系统 | 下载文件 | 说明 |
 |---|---|---|
 | Android | [xxt_student-1.0.4-android.apk](https://github.com/Wuhu2425/xxt_student/releases/download/v1.0.4/xxt_student-1.0.4-android.apk) | Android 7.0+，通用 APK；安装时需允许「安装未知来源应用」 |
-| Windows | 待补传（`xxt_student-1.0.4-windows-setup.exe`） | 1.0.4 Windows 安装包稍后补传；可暂用 [v1.0.1 安装包](https://github.com/Wuhu2425/xxt_student/releases/download/v1.0.1/xxt_student-1.0.1-windows-setup.exe) |
+| Windows | [xxt_student-1.0.4-windows-setup.exe](https://github.com/Wuhu2425/xxt_student/releases/download/v1.0.4/xxt_student-1.0.4-windows-setup.exe) | Windows 10/11 64 位；首次安装默认到 `D:\学习通作业助手`（无 D 盘时回退到用户程序目录），已安装旧版时自动覆盖更新；默认创建桌面快捷方式，无需管理员权限 |
 | macOS | [xxt_student-1.0.4-macos.dmg](https://github.com/Wuhu2425/xxt_student/releases/download/v1.0.4/xxt_student-1.0.4-macos.dmg) | macOS 12+，打开 DMG 后将应用拖入 Applications |
 | iOS | 暂未提供安装包 | 需自行使用 Xcode 编译安装 |
 
 > 安装提示：Windows / macOS 安装包为未签名测试版本，首次打开可能需要右键选择「打开」或在系统提示中确认继续；Android 安装时请允许安装未知来源应用。
+
+> Windows 说明：安装包已内置 VC++ 运行库，按当前用户安装（无需管理员权限）。首次安装默认目录为 `D:\学习通作业助手`（无 D 盘时回退到 `%LOCALAPPDATA%\Programs\学习通作业助手`）；安装新版时会自动沿用原目录覆盖更新，不再弹出目录选择页，并默认勾选创建桌面快捷方式。可通过「设置 → 应用」或开始菜单中的卸载入口卸载。
 
 ## 功能特性
 
