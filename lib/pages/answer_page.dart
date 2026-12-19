@@ -2,10 +2,12 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../api/work_service.dart';
 import '../models/answer_form.dart';
 import '../models/assignment.dart';
 import '../state/session_controller.dart';
 import '../widgets/html_content.dart';
+import 'answer_review_page.dart';
 
 /// 作业作答页：加载作答表单、填写答案并提交。
 class AnswerPage extends StatefulWidget {
@@ -67,6 +69,18 @@ class _AnswerPageState extends State<AnswerPage> {
       });
     } catch (e) {
       if (!mounted) return;
+      if (e is WorkException && e.code == 'NOT_EDITABLE') {
+        // 已批改/不可修改：自动切换为只读查看回答
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) => AnswerReviewPage(
+              assignment: widget.assignment,
+              notice: '该作业已批改或不可修改，当前仅可查看题目与上次作答内容',
+            ),
+          ),
+        );
+        return;
+      }
       setState(() {
         _error = '$e';
         _loading = false;
@@ -398,12 +412,13 @@ class _AnswerPageState extends State<AnswerPage> {
         .length;
     final subjective = form.questions.length - objective;
 
-    return RefreshIndicator(
-      onRefresh: _load,
-      child: ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
-        children: [
+    return SelectionArea(
+      child: RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+          children: [
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -454,7 +469,8 @@ class _AnswerPageState extends State<AnswerPage> {
           ],
           const SizedBox(height: 4),
           for (var i = 0; i < form.questions.length; i++) _buildQuestionCard(context, form.questions[i], i),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -497,8 +513,7 @@ class _AnswerPageState extends State<AnswerPage> {
             if (q.isSingle || q.isJudgement) ..._choiceOptions(context, q, multi: false),
             if (q.isMultiple) ..._choiceOptions(context, q, multi: true),
             if (q.isCompletion) ..._completionFields(context, q),
-            if (q.isEssay) _essayField(q),
-            if (q.isEssay) _attachmentsSection(context, q),
+            if (q.isEssay) _essayInputBox(context, q),
             if (!q.isSupported)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
@@ -599,103 +614,169 @@ class _AnswerPageState extends State<AnswerPage> {
     ];
   }
 
-  Widget _attachmentsSection(BuildContext context, AnswerQuestion q) {
+  Widget _essayInputBox(BuildContext context, AnswerQuestion q) {
     final theme = Theme.of(context);
+    final ctrl = _essayControllers.putIfAbsent(q.id, () => TextEditingController());
     final list = _attachments[q.id] ?? const <AnswerAttachment>[];
     final uploading = _uploading[q.id] == true;
     final progress = _uploadProgress[q.id];
     final canUpload = _form?.uploadParamsValid == true;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            OutlinedButton.icon(
-              onPressed: (_submitting || uploading || !canUpload) ? null : () => _pickAttachments(q),
-              icon: uploading
-                  ? SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        value: (progress != null && progress > 0 && progress < 1) ? progress : null,
-                      ),
-                    )
-                  : const Icon(Icons.attach_file, size: 18),
-              label: Text(uploading ? '上传中…' : '添加附件'),
+    final imageAtts = list.where((a) => a.isImage).toList();
+    final fileAtts = list.where((a) => !a.isImage).toList();
+
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      decoration: BoxDecoration(
+        border: Border.all(color: theme.colorScheme.outline),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: ctrl,
+            enabled: !_submitting,
+            maxLines: 6,
+            minLines: 3,
+            decoration: const InputDecoration(
+              hintText: '请输入你的答案',
+              border: InputBorder.none,
+              isDense: true,
             ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                canUpload ? '可选，支持图片/文档等（单个≤500MB）' : '当前页面不支持上传附件',
-                style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-              ),
-            ),
-          ],
-        ),
-        for (final att in list)
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(10, 4, 4, 4),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
+          ),
+          if (list.isNotEmpty) ...[
+            Divider(height: 14, color: theme.colorScheme.outlineVariant),
+            if (imageAtts.isNotEmpty)
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
                 children: [
-                  Icon(
-                    att.isImage ? Icons.image_outlined : Icons.attach_file,
-                    size: 18,
-                    color: theme.colorScheme.primary,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      att.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    att.sizeText,
-                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                  ),
-                  IconButton(
-                    tooltip: '移除附件',
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.close, size: 16),
-                    onPressed: _submitting
-                        ? null
-                        : () {
-                            setState(() {
-                              _attachments[q.id]?.removeWhere((e) => e.objectId == att.objectId);
-                            });
-                          },
-                  ),
+                  for (final att in imageAtts) _attachmentImagePreview(context, q, att),
                 ],
+              ),
+            if (fileAtts.isNotEmpty)
+              Column(
+                children: [
+                  for (final att in fileAtts) _attachmentFileTile(theme, q, att),
+                ],
+              ),
+            const SizedBox(height: 4),
+          ],
+          Row(
+            children: [
+              TextButton.icon(
+                onPressed: (_submitting || uploading || !canUpload) ? null : () => _pickAttachments(q),
+                icon: uploading
+                    ? SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          value: (progress != null && progress > 0 && progress < 1) ? progress : null,
+                        ),
+                      )
+                    : const Icon(Icons.attach_file, size: 18),
+                label: Text(uploading ? '上传中…' : '添加附件'),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  canUpload ? '支持图片/文档等（单个≤500MB）' : '当前页面不支持上传附件',
+                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _attachmentImagePreview(BuildContext context, AnswerQuestion q, AnswerAttachment att) {
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        GestureDetector(
+          onTap: () => showImagePreviewDialog(context, att.previewUrl),
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: ChaoxingImage(
+              url: att.previewUrl,
+              width: 96,
+              height: 72,
+              fit: BoxFit.cover,
+              borderRadius: BorderRadius.circular(6),
+            ),
+          ),
+        ),
+        Positioned(
+          top: -8,
+          right: -8,
+          child: Material(
+            color: Colors.black54,
+            shape: const CircleBorder(),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: _submitting
+                  ? null
+                  : () {
+                      setState(() {
+                        _attachments[q.id]?.removeWhere((e) => e.objectId == att.objectId);
+                      });
+                    },
+              child: const Padding(
+                padding: EdgeInsets.all(3),
+                child: Icon(Icons.close, size: 14, color: Colors.white),
               ),
             ),
           ),
+        ),
       ],
     );
   }
 
-  Widget _essayField(AnswerQuestion q) {
-    final ctrl = _essayControllers.putIfAbsent(q.id, () => TextEditingController());
-    return TextField(
-      controller: ctrl,
-      enabled: !_submitting,
-      maxLines: 6,
-      minLines: 3,
-      decoration: const InputDecoration(
-        hintText: '请输入你的答案',
-        border: OutlineInputBorder(),
+  Widget _attachmentFileTile(ThemeData theme, AnswerQuestion q, AnswerAttachment att) {
+    return Container(
+      margin: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.fromLTRB(8, 4, 2, 4),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.insert_drive_file_outlined, size: 18, color: theme.colorScheme.primary),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              att.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyMedium,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            att.sizeText,
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+          IconButton(
+            tooltip: '移除附件',
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.close, size: 16),
+            onPressed: _submitting
+                ? null
+                : () {
+                    setState(() {
+                      _attachments[q.id]?.removeWhere((e) => e.objectId == att.objectId);
+                    });
+                  },
+          ),
+        ],
       ),
     );
   }

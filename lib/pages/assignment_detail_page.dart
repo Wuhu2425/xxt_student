@@ -7,6 +7,7 @@ import '../state/assignment_controller.dart';
 import '../state/session_controller.dart';
 import '../widgets/attachment_tile.dart';
 import 'answer_page.dart';
+import 'answer_review_page.dart';
 
 /// 独立页面的作业详情（手机等窄屏使用）。
 class AssignmentDetailPage extends StatelessWidget {
@@ -77,6 +78,25 @@ class _AssignmentDetailViewState extends State<AssignmentDetailView> {
   @override
   Widget build(BuildContext context) {
     return _buildBody(context);
+  }
+
+  Future<void> _openReviewOrModify(BuildContext context, Assignment a, DateTime? deadlineDate) async {
+    final pastDeadline = a.isOverdue || (deadlineDate != null && deadlineDate.isBefore(DateTime.now()));
+    if (!a.isCompleted || pastDeadline) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => AnswerReviewPage(
+            assignment: a,
+            notice: a.isCompleted
+                ? '已过截止时间，当前仅可查看题目与上次作答内容'
+                : '已过截止时间，当前仅可查看题目内容',
+          ),
+        ),
+      );
+      return;
+    }
+    // 截止前：尝试进入可编辑作答页；若该作业已批改不可修改，AnswerPage 会自动切换为查看回答
+    await _openAnswerPage(context, a);
   }
 
   Future<void> _openAnswerPage(BuildContext context, Assignment a) async {
@@ -152,6 +172,24 @@ class _AssignmentDetailViewState extends State<AssignmentDetailView> {
                 label: const Text('作答 / 提交'),
               ),
             ),
+          ] else if (a.isCompleted || a.isOverdue) ...[
+            Builder(builder: (context) {
+              final due = detail.deadlineDate ?? a.dueDate;
+              final pastDeadline = a.isOverdue || (due != null && due.isBefore(DateTime.now()));
+              final editable = a.isCompleted && !pastDeadline;
+              final label = editable ? '修改答案' : (a.isCompleted ? '查看回答' : '查看题目');
+              return Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () => _openReviewOrModify(context, a, due),
+                    icon: Icon(editable ? Icons.edit_outlined : Icons.visibility_outlined),
+                    label: Text(label),
+                  ),
+                ),
+              );
+            }),
           ],
           const SizedBox(height: 12),
           _InfoCard(detail: detail),

@@ -20,7 +20,7 @@ class HtmlContent extends StatelessWidget {
     final fragment = html_parser.parseFragment(html);
     return LayoutBuilder(builder: (context, constraints) {
       final maxWidth = constraints.maxWidth.isFinite ? constraints.maxWidth : 320.0;
-      final blocks = _buildBlocks(fragment.nodes, baseStyle, maxWidth);
+      final blocks = _buildBlocks(fragment.nodes, baseStyle, maxWidth, context);
       if (blocks.isEmpty) return const SizedBox.shrink();
       if (blocks.length == 1) return blocks.first;
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: blocks);
@@ -30,7 +30,8 @@ class HtmlContent extends StatelessWidget {
   List<Widget> _buildBlocks(
     Iterable<dom.Node> nodes,
     TextStyle style,
-    double maxWidth, {
+    double maxWidth,
+    BuildContext context, {
     String prefix = '',
   }) {
     final blocks = <Widget>[];
@@ -62,7 +63,7 @@ class HtmlContent extends StatelessWidget {
           continue;
         }
         if (tag == 'img') {
-          _addImage(node, spans, maxWidth);
+          _addImage(node, spans, maxWidth, context);
           continue;
         }
         if (tag == 'script' || tag == 'style') continue;
@@ -80,7 +81,7 @@ class HtmlContent extends StatelessWidget {
           for (final li in node.nodes.whereType<dom.Element>()) {
             if ((li.localName ?? '').toLowerCase() != 'li') continue;
             final bullet = tag == 'ol' ? '${idx++}. ' : '• ';
-            blocks.addAll(_buildBlocks(li.nodes, _styleForTag(tag, st), maxWidth, prefix: bullet));
+            blocks.addAll(_buildBlocks(li.nodes, _styleForTag(tag, st), maxWidth, context, prefix: bullet));
           }
           continue;
         }
@@ -105,7 +106,7 @@ class HtmlContent extends StatelessWidget {
     'blockquote', 'pre', 'section', 'article', 'center',
   };
 
-  static void _addImage(dom.Element node, List<InlineSpan> spans, double maxWidth) {
+  static void _addImage(dom.Element node, List<InlineSpan> spans, double maxWidth, BuildContext context) {
     final src = (node.attributes['src'] ??
             node.attributes['data-src'] ??
             node.attributes['data-original'] ??
@@ -117,7 +118,13 @@ class HtmlContent extends StatelessWidget {
       alignment: PlaceholderAlignment.middle,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
-        child: _RemoteImage(url: url, maxWidth: maxWidth),
+        child: GestureDetector(
+          onTap: () => showImagePreviewDialog(context, url),
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: _RemoteImage(url: url, maxWidth: maxWidth),
+          ),
+        ),
       ),
     ));
   }
@@ -611,6 +618,133 @@ class _RenderHtmlTableGrid extends RenderBox
   }
 }
 
+/// 给超星图片 URL 附带必要的请求头（Referer + 会话 Cookie）。
+Map<String, String> _imageHeaders(BuildContext context, String url) {
+  var cookie = '';
+  try {
+    cookie = context.read<SessionController>().http.jar.headerFor(Uri.parse(url));
+  } catch (_) {}
+  return <String, String>{
+    // 超星图片 CDN 需要该 Referer，否则 403
+    'Referer': 'https://mooc1.chaoxing.com/',
+    if (cookie.isNotEmpty) 'Cookie': cookie,
+  };
+}
+
+/// 超星图片组件（自动附带 Referer / Cookie）。
+class ChaoxingImage extends StatelessWidget {
+  const ChaoxingImage({
+    super.key,
+    required this.url,
+    this.width,
+    this.height,
+    this.fit = BoxFit.cover,
+    this.borderRadius,
+  });
+
+  final String url;
+  final double? width;
+  final double? height;
+  final BoxFit fit;
+  final BorderRadius? borderRadius;
+
+  @override
+  Widget build(BuildContext context) {
+    final headers = _imageHeaders(context, url);
+    final image = Image.network(
+      url,
+      headers: headers,
+      width: width,
+      height: height,
+      fit: fit,
+      loadingBuilder: (context, child, progress) {
+        if (progress == null) return child;
+        return SizedBox(
+          width: width ?? 56,
+          height: height ?? 56,
+          child: const Center(child: CircularProgressIndicator(strokeWidth: 2)),
+        );
+      },
+      errorBuilder: (context, error, stack) => Container(
+        width: width,
+        height: height,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          borderRadius: borderRadius ?? BorderRadius.circular(4),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.broken_image_outlined, size: 16),
+            const SizedBox(width: 4),
+            Text('图片加载失败', style: Theme.of(context).textTheme.bodySmall),
+          ],
+        ),
+      ),
+    );
+    if (borderRadius != null) {
+      return ClipRRect(borderRadius: borderRadius!, child: image);
+    }
+    return image;
+  }
+}
+
+/// 点击题目中的图片后全屏放大预览（支持双指/滚轮缩放）。
+Future<void> showImagePreviewDialog(BuildContext context, String url) {
+  final headers = _imageHeaders(context, url);
+  return showDialog<void>(
+    context: context,
+    barrierColor: Colors.black87,
+    builder: (ctx) => Dialog.fullscreen(
+      backgroundColor: Colors.black,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: InteractiveViewer(
+              minScale: 0.5,
+              maxScale: 5,
+              child: Center(
+                child: Image.network(
+                  url,
+                  headers: headers,
+                  fit: BoxFit.contain,
+                  errorBuilder: (context, error, stack) => const Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.broken_image_outlined, color: Colors.white70, size: 48),
+                      SizedBox(height: 8),
+                      Text('图片加载失败', style: TextStyle(color: Colors.white70)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          SafeArea(
+            child: Align(
+              alignment: Alignment.topRight,
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: Material(
+                  color: Colors.black54,
+                  shape: const CircleBorder(),
+                  child: IconButton(
+                    tooltip: '关闭',
+                    icon: const Icon(Icons.close, color: Colors.white),
+                    onPressed: () => Navigator.of(ctx).pop(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 class _RemoteImage extends StatelessWidget {
   const _RemoteImage({required this.url, required this.maxWidth});
 
@@ -619,47 +753,12 @@ class _RemoteImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    var cookie = '';
-    try {
-      cookie = context.read<SessionController>().http.jar.headerFor(Uri.parse(url));
-    } catch (_) {}
-    final headers = <String, String>{
-      // 超星图片 CDN 需要该 Referer，否则 403
-      'Referer': 'https://mooc1.chaoxing.com/',
-      if (cookie.isNotEmpty) 'Cookie': cookie,
-    };
     return ConstrainedBox(
       constraints: BoxConstraints(maxWidth: maxWidth),
-      child: ClipRRect(
+      child: ChaoxingImage(
+        url: url,
+        fit: BoxFit.contain,
         borderRadius: BorderRadius.circular(4),
-        child: Image.network(
-          url,
-          headers: headers,
-          fit: BoxFit.contain,
-          loadingBuilder: (context, child, progress) {
-            if (progress == null) return child;
-            return const SizedBox(
-              width: 56,
-              height: 56,
-              child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
-            );
-          },
-          errorBuilder: (context, error, stack) => Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(4),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.broken_image_outlined, size: 16),
-                const SizedBox(width: 4),
-                Text('图片加载失败', style: Theme.of(context).textTheme.bodySmall),
-              ],
-            ),
-          ),
-        ),
       ),
     );
   }

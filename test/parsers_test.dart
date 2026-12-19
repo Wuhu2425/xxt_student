@@ -11,6 +11,7 @@ import 'package:xxt_student/models/assignment.dart';
 import 'package:xxt_student/models/attachment.dart';
 import 'package:xxt_student/models/course.dart';
 import 'package:xxt_student/parsing/answer_form_parser.dart';
+import 'package:xxt_student/parsing/answer_review_parser.dart';
 import 'package:xxt_student/parsing/course_parser.dart';
 import 'package:xxt_student/parsing/work_detail_parser.dart';
 import 'package:xxt_student/parsing/work_list_parser.dart';
@@ -693,6 +694,78 @@ void main() {
       expect(att.name, '附件.pdf');
       expect(att.fileType, 'pdf');
       expect(att.size, 1024);
+    });
+  });
+
+  group('查看回答与修改答案', () {
+    final assignment = Assignment(
+      id: '100-301',
+      courseId: '100',
+      courseName: '测试课程',
+      title: '测试作业',
+      status: '已完成',
+    );
+
+    test('解析查看页：题目、选项、我的答案、附件与正确答案', () {
+      const html = '''
+      <html><body>
+        <div class="marBom60 questionLi singleQuesId" data="405785311">
+          <div class="aiArea"><div class="aiAreaContent">
+            <h3 class="mark_name colorDeep">1. <span class="colorShallow">(单选题)</span><span class="qtContent workTextWrap"><p>1+1=?</p></span></h3>
+            <ul class="mark_letter colorDeep qtDetail"><li>A. <p>1</p></li><li>B. <p>2</p></li></ul>
+            <div class="mark_answer"><div class="mark_key clearfix">
+              <span><i>我的答案:</i><span class="stuAnswerContent">B</span></span>
+              <span><i>正确答案:</i><span class="rightAnswerContent workTextWrap">B</span></span>
+            </div></div>
+          </div></div>
+        </div>
+        <div class="marBom60 questionLi singleQuesId" data="405785134">
+          <div class="aiArea"><div class="aiAreaContent">
+            <h3 class="mark_name colorDeep">2. <span class="colorShallow">(简答题)</span><span class="qtContent workTextWrap"><p>请提交报告</p></span></h3>
+            <div class="mark_answer"><div class="mark_answer_key pad0"><dl class="mark_fill">
+              <dt><i>我的答案：</i></dt>
+              <dd class="textwrap stuAnswerContent"><p>我的文字答案</p><div class="editor-iframe"><iframe class="attach-iframe" objectid="SUB1" filename="报告.pdf" filetype="pdf"></iframe></div></dd>
+            </dl></div></div>
+          </div></div>
+        </div>
+      </body></html>''';
+      final data = parseAnswerReviewHtml(
+        html,
+        assignment: assignment,
+        pageUri: Uri.parse('https://mooc1.chaoxing.com/mooc-ans/mooc2/work/view'),
+      );
+      expect(data.items, hasLength(2));
+      final q1 = data.items[0];
+      expect(q1.typeName, '单选题');
+      expect(q1.titleText, '1+1=?');
+      expect(q1.optionHtmls, hasLength(2));
+      expect(q1.myAnswerText, 'B');
+      expect(q1.correctAnswerText, 'B');
+      final q2 = data.items[1];
+      expect(q2.typeName, '简答题');
+      expect(q2.myAnswerText, contains('我的文字答案'));
+      expect(q2.attachments.single.name, '报告.pdf');
+      expect(q2.attachments.single.objectId, 'SUB1');
+    });
+
+    test('extractModifyAnswerUrl 从 modifyAnswer 提取 dowork 编辑地址', () {
+      const html = '''
+      <script>
+      function modifyAnswer() {
+        location.href = "/mooc-ans/mooc2/work/dowork?courseId=100001&classId=200002&cpi=300003&workId=123&answerId=456&enc=abc";
+      }
+      </script>''';
+      final url = WorkService.extractModifyAnswerUrl(
+        html,
+        Uri.parse('https://mooc1.chaoxing.com/mooc-ans/mooc2/work/view?x=1'),
+      );
+      expect(url, 'https://mooc1.chaoxing.com/mooc-ans/mooc2/work/dowork?courseId=100001&classId=200002&cpi=300003&workId=123&answerId=456&enc=abc');
+      expect(WorkService.extractModifyAnswerUrl('<html></html>', Uri.parse('https://mooc1.chaoxing.com/')), isNull);
+    });
+
+    test('AnswerAttachment.previewUrl 图片预览地址', () {
+      const img = AnswerAttachment(objectId: 'abc123', name: 'a.png', fileType: 'png', size: 10);
+      expect(img.previewUrl, 'https://p.ananas.chaoxing.com/star4/abc123/origin.png');
     });
   });
 

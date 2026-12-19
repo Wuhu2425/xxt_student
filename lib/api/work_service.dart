@@ -6,10 +6,13 @@ import 'package:flutter/foundation.dart';
 
 import '../core/chaoxing_http.dart';
 import '../models/answer_form.dart';
+import '../models/answer_review.dart';
 import '../models/assignment.dart';
 import '../models/assignment_detail.dart';
+import '../models/attachment.dart';
 import '../models/course.dart';
 import '../parsing/answer_form_parser.dart';
+import '../parsing/answer_review_parser.dart';
 import '../parsing/attachment_extractor.dart';
 import '../parsing/work_detail_parser.dart';
 import '../parsing/work_list_parser.dart';
@@ -506,24 +509,131 @@ class WorkService {
   }
 
   /// 获取作业作答页表单（题目、选项、提交地址）。
+  ///
+  /// 已提交作业在截止前可通过查看页的 `modifyAnswer()` 链接进入可编辑的作答页；
+  /// 若作业已批改且不可修改，抛出 code 为 `NOT_EDITABLE` 的异常，由调用方切换为只读查看。
   Future<AnswerForm> fetchAnswerForm(Assignment assignment) async {
     final webUrl = await _resolveWebDetailUrl(assignment);
     final url = (webUrl != null && webUrl.isNotEmpty) ? webUrl : assignment.detailUrl;
     if (url == null || url.isEmpty) {
       throw WorkException('该作业没有可用的作答链接');
     }
-    final resp = await http.request(url, referer: 'https://mooc1.chaoxing.com');
+    var resp = await http.request(url, referer: 'https://mooc1.chaoxing.com');
     if (isAntispiderHtml(resp.text)) {
       throw WorkException('触发人机验证，请稍后重试');
     }
+
     if (!resp.text.contains('submitForm') || !resp.text.contains('singleQuesId')) {
-      throw WorkException('该作业当前不可作答（可能已提交、已截止或暂不支持在线作答）');
+      // 查看页可能包含「修改答案」入口（modifyAnswer 函数内的 dowork 链接）
+      final modifyUrl = extractModifyAnswerUrl(resp.text, resp.uri);
+      if (modifyUrl != null) {
+        final editResp = await http.request(modifyUrl, referer: 'https://mooc1.chaoxing.com');
+        if (!isAntispiderHtml(editResp.text) &&
+            editResp.text.contains('submitForm') &&
+            editResp.text.contains('singleQuesId')) {
+          resp = editResp;
+        }
+      }
+    }
+
+    if (!resp.text.contains('submitForm') || !resp.text.contains('singleQuesId')) {
+      throw WorkException('该作业已批改或不可修改，仅可查看上次作答', code: 'NOT_EDITABLE');
     }
     try {
       return parseAnswerFormHtml(resp.text, pageUri: resp.uri);
     } on FormatException catch (e) {
       throw WorkException(e.message);
     }
+  }
+
+  /// 从作答页/查看页 HTML 中提取 `modifyAnswer()` 里的 dowork 编辑链接。
+  static String? extractModifyAnswerUrl(String htmlText, Uri pageUri) {
+    final m = RegExp(
+      r'''function\s+modifyAnswer\s*\([^)]*\)\s*\{[\s\S]*?location\.href\s*=\s*["']([^"']+)["']''',
+    ).firstMatch(htmlText);
+    if (m == null) return null;
+    final raw = m.group(1)!.replaceAll('&amp;', '&').trim();
+    if (raw.isEmpty) return null;
+    try {
+      return pageUri.resolve(raw).toString();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 获取作业回顾（只读）：题目、我的答案、附件、正确答案。
+  Future<AnswerReviewData> fetchAnswerReview(Assignment assignment) async {
+    final webUrl = await _resolveWebDetailUrl(assignment);
+    final url = (webUrl != null && webUrl.isNotEmpty) ? webUrl : assignment.detailUrl;
+    if (url == null || url.isEmpty) {
+      throw WorkException('该作业没有可用的详情链接');
+    }
+    final resp = await http.request(url, referer: 'https://mooc1.chaoxing.com');
+    if (isAntispiderHtml(resp.text)) {
+      throw WorkException('触发人机验证，请稍后重试');
+    }
+    if (resp.text.contains('submitForm') && resp.text.contains('singleQuesId')) {
+      final form = parseAnswerFormHtml(resp.text, pageUri: resp.uri);
+      return _reviewFromForm(form, form.initialDraft, assignment);
+    }
+    try {
+      return parseAnswerReviewHtml(
+        resp.text,
+        assignment: assignment,
+        pageUri: resp.uri,
+      );
+    } on FormatException catch (e) {
+      throw WorkException(e.message);
+    }
+  }
+
+  AnswerReviewData _reviewFromForm(AnswerForm form, AnswerDraft? draft, Assignment assignment) {
+    final items = <AnswerReviewItem>[];
+    for (final q in form.questions) {
+      final options = q.options.map((o) {
+        if (q.isJudgement) {
+          return o.labelHtml.isNotEmpty ? o.labelHtml : o.label;
+        }
+        final label = o.labelHtml.isNotEmpty ? o.labelHtml : o.label;
+        return '${o.key}. $label';
+      }).toList();
+
+      var answerText = '';
+      var answerHtml = '';
+      final atts = <Attachment>[];
+      if (draft != null) {
+        if (q.isSingle || q.isMultiple || q.isJudgement) {
+          answerText = draft.choices[q.id] ?? '';
+          answerHtml = answerText;
+        } else if (q.isCompletion) {
+          answerText = (draft.blanks[q.id] ?? const <String>[]).join('  |  ');
+          answerHtml = answerText;
+        } else if (q.isEssay) {
+          answerText = draft.essays[q.id] ?? '';
+          answerHtml = answerText;
+          for (final a in draft.attachments[q.id] ?? const <AnswerAttachment>[]) {
+            atts.add(Attachment(
+              name: a.name,
+              url: 'https://mooc1.chaoxing.com/mooc-ans/ueditorupload/read'
+                  '?objectId=${a.objectId}&fileOriName=${Uri.encodeQueryComponent(a.name)}',
+              objectId: a.objectId,
+              sizeText: a.size > 0 ? a.sizeText : null,
+              source: AttachmentSource.submission,
+            ));
+          }
+        }
+      }
+      items.add(AnswerReviewItem(
+        typeName: q.typeName,
+        titleHtml: q.titleHtml.isNotEmpty ? q.titleHtml : q.title,
+        titleText: q.title,
+        optionHtmls: options,
+        myAnswerHtml: answerHtml,
+        myAnswerText: answerText,
+        attachments: atts,
+      ));
+    }
+    return AnswerReviewData(assignment: assignment, items: items);
   }
 
   /// 组合作业提交表单字段（纯函数，便于单测）。
@@ -684,8 +794,9 @@ class WorkService {
 }
 
 class WorkException implements Exception {
-  WorkException(this.message);
+  WorkException(this.message, {this.code});
   final String message;
+  final String? code;
 
   @override
   String toString() => message;

@@ -18,6 +18,13 @@ class AnswerAttachment {
 
   bool get isImage => const {'jpg', 'jpeg', 'png', 'gif'}.contains(fileType.toLowerCase());
 
+  /// 图片附件在线预览地址（超星 star4 图床）。
+  String get previewUrl {
+    final ext = fileType.toLowerCase();
+    final id = objectId.split('.').first;
+    return 'https://p.ananas.chaoxing.com/star4/$id/origin.${ext.isEmpty ? 'png' : ext}';
+  }
+
   String get sizeText => humanFileSize(size);
 
   /// 生成学习通答案 HTML 中的附件片段（与网页 UEditor 插入格式一致）。

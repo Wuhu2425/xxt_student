@@ -9,6 +9,7 @@ class AssignmentDetail {
     this.fullScore,
     this.startTime,
     this.deadline,
+    this.deadlineDate,
     this.score,
     this.teacherAttachments = const [],
     this.submissions = const [],
@@ -20,6 +21,9 @@ class AssignmentDetail {
   final double? fullScore;
   final String? startTime;
   final String? deadline;
+
+  /// 解析出的截止时间（用于判断已提交作业是否还能修改）。
+  final DateTime? deadlineDate;
   final double? score;
   final List<Attachment> teacherAttachments;
   final List<SubmissionRecord> submissions;

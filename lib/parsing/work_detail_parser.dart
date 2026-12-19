@@ -86,6 +86,7 @@ AssignmentDetail parseWorkDetailHtml(
     fullScore: fullScore,
     startTime: startTime,
     deadline: deadline,
+    deadlineDate: timeInfo.end,
     score: score,
     teacherAttachments: teacherAttachments,
     submissions: submissionsFromPage.isEmpty
