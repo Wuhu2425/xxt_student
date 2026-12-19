@@ -119,6 +119,8 @@ class _AssignmentListPageState extends State<AssignmentListPage> with SingleTick
         return;
       }
 
+      final downloadAsset = UpdateService.pickAssetForPlatform(latest);
+      final downloadLabel = downloadAsset != null ? '立即下载' : '打开发布页';
       final go = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -153,21 +155,26 @@ class _AssignmentListPageState extends State<AssignmentListPage> with SingleTick
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('稍后再说')),
             FilledButton.icon(
               onPressed: () => Navigator.pop(ctx, true),
-              icon: const Icon(Icons.download_outlined),
-              label: const Text('前往下载'),
+              icon: Icon(downloadAsset != null ? Icons.download_outlined : Icons.open_in_browser),
+              label: Text(downloadLabel),
             ),
           ],
         ),
       );
       if (go != true || !mounted) return;
 
-      final uri = Uri.tryParse(latest.releaseUrl);
+      final downloadUrl = UpdateService.resolveDownloadUrl(latest);
+      final uri = Uri.tryParse(downloadUrl);
       if (uri == null) return;
       try {
         final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
         if (!ok && mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('无法打开浏览器，请手动访问：${latest.releaseUrl}')),
+            SnackBar(content: Text('无法打开浏览器，请手动访问：$downloadUrl')),
+          );
+        } else if (mounted && downloadAsset == null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('当前平台暂无直接安装包，已打开发布页面')),
           );
         }
       } catch (e) {

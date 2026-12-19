@@ -52,5 +52,44 @@ void main() {
       expect(info.releaseUrl, contains('/releases'));
       expect(info.assets, isEmpty);
     });
+
+    test('按平台选择对应安装包与下载直链', () {
+      final info = UpdateService.parseLatestRelease({
+        'tag_name': 'v1.0.2',
+        'html_url': 'https://github.com/Wuhu2425/xxt_student/releases/tag/v1.0.2',
+        'assets': [
+          {
+            'name': 'xxt_student-1.0.2-android.apk',
+            'browser_download_url': 'https://example.com/xxt_student-1.0.2-android.apk',
+            'size': 1,
+          },
+          {
+            'name': 'xxt_student-1.0.2-macos.dmg',
+            'browser_download_url': 'https://example.com/xxt_student-1.0.2-macos.dmg',
+            'size': 2,
+          },
+          {
+            'name': 'xxt_student-1.0.2-windows-setup.exe',
+            'browser_download_url': 'https://example.com/xxt_student-1.0.2-windows-setup.exe',
+            'size': 3,
+          },
+        ],
+      });
+      expect(UpdateService.pickAssetForPlatform(info, platform: 'android')?.name,
+          'xxt_student-1.0.2-android.apk');
+      expect(UpdateService.pickAssetForPlatform(info, platform: 'macos')?.name,
+          'xxt_student-1.0.2-macos.dmg');
+      expect(UpdateService.pickAssetForPlatform(info, platform: 'windows')?.name,
+          'xxt_student-1.0.2-windows-setup.exe');
+      expect(UpdateService.pickAssetForPlatform(info, platform: 'ios'), isNull);
+      expect(
+        UpdateService.resolveDownloadUrl(info, platform: 'android'),
+        'https://example.com/xxt_student-1.0.2-android.apk',
+      );
+      expect(
+        UpdateService.resolveDownloadUrl(info, platform: 'ios'),
+        'https://github.com/Wuhu2425/xxt_student/releases/tag/v1.0.2',
+      );
+    });
   });
 }

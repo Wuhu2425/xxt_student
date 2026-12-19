@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -114,6 +115,57 @@ class UpdateService {
       releaseUrl: (json['html_url'] ?? 'https://github.com/$repo/releases').toString(),
       assets: assets,
     );
+  }
+
+  /// 当前运行平台标识：android / ios / macos / windows / linux。
+  static String currentPlatformKey() {
+    if (Platform.isAndroid) return 'android';
+    if (Platform.isIOS) return 'ios';
+    if (Platform.isMacOS) return 'macos';
+    if (Platform.isWindows) return 'windows';
+    if (Platform.isLinux) return 'linux';
+    return 'unknown';
+  }
+
+  /// 根据当前系统从 Release 资源中挑选对应的安装包。
+  /// 例如 Android -> *-android.apk，macOS -> *-macos.dmg，Windows -> *-windows-setup.exe。
+  static UpdateAsset? pickAssetForPlatform(UpdateInfo info, {String? platform}) {
+    final p = (platform ?? currentPlatformKey()).toLowerCase();
+    List<String>? keywords;
+    switch (p) {
+      case 'android':
+        keywords = const ['android', '.apk'];
+        break;
+      case 'windows':
+        keywords = const ['windows', '.exe'];
+        break;
+      case 'macos':
+        keywords = const ['macos', '.dmg'];
+        break;
+      case 'linux':
+        keywords = const ['linux'];
+        break;
+      default:
+        return null;
+    }
+    for (final asset in info.assets) {
+      final name = asset.name.toLowerCase();
+      var matched = true;
+      for (final kw in keywords) {
+        if (!name.contains(kw)) {
+          matched = false;
+          break;
+        }
+      }
+      if (matched) return asset;
+    }
+    return null;
+  }
+
+  /// 点击「下载」时真正打开的地址：有对应平台安装包直接用下载直链，否则回退到 Release 页面。
+  static String resolveDownloadUrl(UpdateInfo info, {String? platform}) {
+    final asset = pickAssetForPlatform(info, platform: platform);
+    return asset?.downloadUrl ?? info.releaseUrl;
   }
 
   /// 去掉前缀 v 与预发布/构建后缀，如 "v1.0.0-beta+1" -> "1.0.0"。
