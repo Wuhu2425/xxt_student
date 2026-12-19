@@ -3,7 +3,9 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../api/update_service.dart';
 import '../models/assignment.dart';
 import '../state/assignment_controller.dart';
 import '../state/session_controller.dart';
@@ -39,6 +41,119 @@ class _AssignmentListPageState extends State<AssignmentListPage> with SingleTick
   void dispose() {
     _tabController.dispose();
     super.dispose();
+  }
+
+  Future<void> _checkForUpdate() async {
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const AlertDialog(
+        content: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
+            SizedBox(width: 16),
+            Text('正在检查更新…'),
+          ],
+        ),
+      ),
+    );
+
+    UpdateCheckResult? result;
+    String? error;
+    try {
+      result = await UpdateService().checkForUpdate();
+    } catch (e) {
+      error = '$e';
+    }
+    if (!mounted) return;
+    Navigator.of(context, rootNavigator: true).pop();
+    if (error != null) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('检查更新'),
+          content: Text(error!),
+          actions: [
+            FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('知道了')),
+          ],
+        ),
+      );
+      return;
+    }
+
+    final current = result!.currentVersion;
+    final latest = result.latest;
+    if (latest == null) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('检查更新'),
+          content: Text('当前已是最新版本 v$current'),
+          actions: [
+            FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('好的')),
+          ],
+        ),
+      );
+      return;
+    }
+
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('发现新版本 ${latest.tagName}'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '当前版本：v$current  →  最新版本：v${latest.version}',
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 10),
+              if (latest.notes.trim().isNotEmpty)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 280),
+                  child: SingleChildScrollView(
+                    child: SelectableText(
+                      latest.notes.trim(),
+                      style: Theme.of(ctx).textTheme.bodyMedium?.copyWith(height: 1.45),
+                    ),
+                  ),
+                )
+              else
+                const Text('暂无更新说明'),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('稍后再说')),
+          FilledButton.icon(
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(Icons.download_outlined),
+            label: const Text('前往下载'),
+          ),
+        ],
+      ),
+    );
+    if (go != true || !mounted) return;
+
+    final uri = Uri.tryParse(latest.releaseUrl);
+    if (uri == null) return;
+    try {
+      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!ok && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('无法打开浏览器，请手动访问：${latest.releaseUrl}')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('打开链接失败：$e')));
+      }
+    }
   }
 
   Future<void> _confirmLogout() async {
@@ -145,9 +260,17 @@ class _AssignmentListPageState extends State<AssignmentListPage> with SingleTick
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert),
             onSelected: (v) {
-              if (v == 'logout') _confirmLogout();
+              if (v == 'check_update') {
+                _checkForUpdate();
+              } else if (v == 'logout') {
+                _confirmLogout();
+              }
             },
             itemBuilder: (ctx) => const [
+              PopupMenuItem(
+                value: 'check_update',
+                child: Row(children: [Icon(Icons.system_update_alt), SizedBox(width: 8), Text('检查更新')]),
+              ),
               PopupMenuItem(value: 'logout', child: Row(children: [Icon(Icons.logout), SizedBox(width: 8), Text('退出登录')])),
             ],
           ),
