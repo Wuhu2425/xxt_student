@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:html/parser.dart' as html_parser;
 import 'package:package_info_plus/package_info_plus.dart';
 
 class UpdateAsset {
@@ -48,6 +49,8 @@ class UpdateService {
   static const String _latestReleaseApi = 'https://api.github.com/repos/$repo/releases/latest';
 
   /// 检查 GitHub Release 是否有比当前应用更新的版本。
+  /// 优先走 GitHub REST API；匿名 API 被限流（HTTP 403）或失败时自动回退到
+  /// GitHub Releases 网页解析，避免因共享 IP 限流导致检查更新不可用。
   Future<UpdateCheckResult> checkForUpdate() async {
     final pkg = await PackageInfo.fromPlatform();
     final current = pkg.version;
@@ -61,17 +64,40 @@ class UpdateService {
       },
     ));
 
+    UpdateInfo? info;
+    String? apiError;
+    try {
+      info = await _fetchViaApi(dio);
+    } catch (e) {
+      apiError = e is UpdateException ? e.message : '$e';
+    }
+    if (info == null) {
+      try {
+        info = await _fetchViaHtml(dio);
+      } catch (e) {
+        final fallbackError = e is UpdateException ? e.message : '$e';
+        throw UpdateException(
+          '检查更新失败：${apiError ?? fallbackError}'
+          '${apiError != null ? '（页面兜底也失败：$fallbackError）' : ''}',
+        );
+      }
+    }
+    final hasNew = compareVersions(info.version, current) > 0;
+    return UpdateCheckResult(currentVersion: current, latest: hasNew ? info : null);
+  }
+
+  Future<UpdateInfo> _fetchViaApi(Dio dio) async {
     final Response<dynamic> resp;
     try {
       resp = await dio.getUri<dynamic>(Uri.parse(_latestReleaseApi));
     } on DioException catch (e) {
-      throw UpdateException('检查更新失败：网络错误（${e.message ?? e.type.name}）');
+      throw UpdateException('网络错误（${e.message ?? e.type.name}）');
     }
     if (resp.statusCode == 404) {
-      throw UpdateException('检查更新失败：仓库暂无 Release');
+      throw UpdateException('仓库暂无 Release');
     }
     if (resp.statusCode != 200) {
-      throw UpdateException('检查更新失败：HTTP ${resp.statusCode}');
+      throw UpdateException('HTTP ${resp.statusCode}');
     }
     dynamic json = resp.data;
     if (json is String) {
@@ -82,11 +108,145 @@ class UpdateService {
       }
     }
     if (json is! Map) {
-      throw UpdateException('检查更新失败：返回数据格式异常');
+      throw UpdateException('返回数据格式异常');
     }
-    final info = parseLatestRelease(Map<String, dynamic>.from(json));
-    final hasNew = compareVersions(info.version, current) > 0;
-    return UpdateCheckResult(currentVersion: current, latest: hasNew ? info : null);
+    return parseLatestRelease(Map<String, dynamic>.from(json));
+  }
+
+  Future<UpdateInfo> _fetchViaHtml(Dio dio) async {
+    const htmlHeaders = {
+      'Accept': 'text/html,application/xhtml+xml',
+      'User-Agent': 'Mozilla/5.0 (compatible; xxt_student-updater)',
+    };
+    final Response<dynamic> latestResp;
+    try {
+      latestResp = await dio.getUri<dynamic>(
+        Uri.parse('https://github.com/$repo/releases/latest'),
+        options: Options(
+          followRedirects: false,
+          responseType: ResponseType.plain,
+          headers: htmlHeaders,
+        ),
+      );
+    } on DioException catch (e) {
+      throw UpdateException('网络错误（${e.message ?? e.type.name}）');
+    }
+    var tag = parseLatestTagFromLocation(latestResp.headers.value('location'));
+    // 万一重定向已被跟随或 location 缺失，则从页面内容里找 release tag 链接
+    tag ??= parseLatestTagFromLocation(latestResp.data?.toString());
+    if (tag == null || tag.isEmpty) {
+      throw UpdateException('无法获取最新 Release 版本（HTTP ${latestResp.statusCode}）');
+    }
+    final tagName = tag;
+    final releaseUrl =
+        'https://github.com/$repo/releases/tag/${Uri.encodeComponent(tagName)}';
+
+    final assets = <UpdateAsset>[];
+    try {
+      final assetsResp = await dio.getUri<dynamic>(
+        Uri.parse(
+          'https://github.com/$repo/releases/expanded_assets/${Uri.encodeComponent(tagName)}',
+        ),
+        options: Options(responseType: ResponseType.plain, headers: htmlHeaders),
+      );
+      if (assetsResp.statusCode == 200) {
+        assets.addAll(parseExpandedAssetsHtml(assetsResp.data?.toString() ?? ''));
+      }
+    } catch (_) {
+      // 资源列表获取失败不阻塞版本检查，下载时仍可回退到 Release 页面
+    }
+
+    var notes = '';
+    try {
+      final pageResp = await dio.getUri<dynamic>(
+        Uri.parse(releaseUrl),
+        options: Options(responseType: ResponseType.plain, headers: htmlHeaders),
+      );
+      if (pageResp.statusCode == 200) {
+        notes = parseReleaseNotesHtml(pageResp.data?.toString() ?? '');
+      }
+    } catch (_) {}
+
+    return UpdateInfo(
+      tagName: tagName,
+      version: normalizeVersion(tagName),
+      title: tagName,
+      notes: notes,
+      releaseUrl: releaseUrl,
+      assets: assets,
+    );
+  }
+
+  /// 从 `/releases/latest` 的 Location 头（或包含 tag 链接的 HTML）中解析 tag。
+  static String? parseLatestTagFromLocation(String? location) {
+    if (location == null || location.isEmpty) return null;
+    final m = RegExp(r'/releases/tag/([^/?#"\s<>]+)').firstMatch(location);
+    if (m == null) return null;
+    final raw = m.group(1)!;
+    String tag;
+    try {
+      tag = Uri.decodeComponent(raw);
+    } catch (_) {
+      tag = raw;
+    }
+    tag = tag.trim();
+    return tag.isEmpty ? null : tag;
+  }
+
+  /// 解析 `/releases/expanded_assets/<tag>` 页面中的安装包链接。
+  static List<UpdateAsset> parseExpandedAssetsHtml(String html) {
+    final assets = <UpdateAsset>[];
+    final seen = <String>{};
+    final re = RegExp(r'href="([^"]*/releases/download/[^"]+)"', caseSensitive: false);
+    for (final m in re.allMatches(html)) {
+      var href = m.group(1)!.replaceAll('&amp;', '&').trim();
+      if (href.isEmpty) continue;
+      if (href.startsWith('/')) href = 'https://github.com$href';
+      if (!href.startsWith('https://') && !href.startsWith('http://')) continue;
+      if (!seen.add(href)) continue;
+      String name;
+      try {
+        name = Uri.decodeComponent(Uri.parse(href).pathSegments.last);
+      } catch (_) {
+        name = Uri.parse(href).pathSegments.last;
+      }
+      if (name.isEmpty) continue;
+      assets.add(UpdateAsset(name: name, downloadUrl: href, size: 0));
+    }
+    return assets;
+  }
+
+  /// 解析 Release tag 页面中的更新说明（`.markdown-body`）为纯文本。
+  static String parseReleaseNotesHtml(String html) {
+    if (html.trim().isEmpty) return '';
+    try {
+      final doc = html_parser.parse(html);
+      final el = doc.querySelector('.markdown-body') ??
+          doc.querySelector('[data-test-selector="body-content"]');
+      if (el == null) return '';
+      return _htmlToPlainText(el.innerHtml);
+    } catch (_) {
+      return '';
+    }
+  }
+
+  static String _htmlToPlainText(String html) {
+    final withBreaks = html
+        .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
+        .replaceAll(RegExp(r'</(?:p|div|li|h[1-6]|tr)>', caseSensitive: false), '\n');
+    String text;
+    try {
+      final parsed = html_parser.parse(withBreaks);
+      text = parsed.body?.text ?? parsed.documentElement?.text ?? '';
+    } catch (_) {
+      text = withBreaks.replaceAll(RegExp(r'<[^>]+>'), '');
+    }
+    return text
+        .replaceAll('\u00a0', ' ')
+        .replaceAll(RegExp(r'[ \t]+\n'), '\n')
+        .replaceAll(RegExp(r'\n[ \t]+'), '\n')
+        .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+        .trim();
   }
 
   /// 解析 GitHub Releases API `/releases/latest` 返回的 JSON。

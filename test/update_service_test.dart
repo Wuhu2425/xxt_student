@@ -92,4 +92,99 @@ void main() {
       );
     });
   });
+
+  group('GitHub 网页兜底解析', () {
+    test('parseLatestTagFromLocation 从重定向地址提取 tag', () {
+      expect(
+        UpdateService.parseLatestTagFromLocation(
+            'https://github.com/Wuhu2425/xxt_student/releases/tag/v1.0.3'),
+        'v1.0.3',
+      );
+      expect(
+        UpdateService.parseLatestTagFromLocation(
+            '/Wuhu2425/xxt_student/releases/tag/v1.0.3?foo=bar'),
+        'v1.0.3',
+      );
+      expect(
+        UpdateService.parseLatestTagFromLocation(
+            'https://github.com/Wuhu2425/xxt_student/releases/tag/v1.0.3-beta'),
+        'v1.0.3-beta',
+      );
+      expect(UpdateService.parseLatestTagFromLocation(null), isNull);
+      expect(UpdateService.parseLatestTagFromLocation(''), isNull);
+      expect(
+        UpdateService.parseLatestTagFromLocation(
+            'https://github.com/Wuhu2425/xxt_student/releases'),
+        isNull,
+      );
+    });
+
+    test('parseExpandedAssetsHtml 提取安装包链接并去重', () {
+      const html = '''
+<div class="Box-row">
+  <a href="/Wuhu2425/xxt_student/releases/download/v1.0.3/xxt_student-1.0.3-android.apk" rel="nofollow">apk</a>
+</div>
+<div class="Box-row">
+  <a href="/Wuhu2425/xxt_student/releases/download/v1.0.3/xxt_student-1.0.3-macos.dmg" rel="nofollow">dmg</a>
+</div>
+<div class="Box-row">
+  <a href="/Wuhu2425/xxt_student/releases/download/v1.0.3/xxt_student-1.0.3-android.apk">dup</a>
+</div>
+<a href="https://example.com/other">other</a>
+''';
+      final assets = UpdateService.parseExpandedAssetsHtml(html);
+      expect(assets, hasLength(2));
+      expect(assets[0].name, 'xxt_student-1.0.3-android.apk');
+      expect(assets[0].downloadUrl,
+          'https://github.com/Wuhu2425/xxt_student/releases/download/v1.0.3/xxt_student-1.0.3-android.apk');
+      expect(assets[1].name, 'xxt_student-1.0.3-macos.dmg');
+      expect(assets[1].downloadUrl,
+          'https://github.com/Wuhu2425/xxt_student/releases/download/v1.0.3/xxt_student-1.0.3-macos.dmg');
+
+      final info = UpdateInfo(
+        tagName: 'v1.0.3',
+        version: '1.0.3',
+        title: 'v1.0.3',
+        notes: '',
+        releaseUrl: 'https://github.com/Wuhu2425/xxt_student/releases/tag/v1.0.3',
+        assets: assets,
+      );
+      expect(UpdateService.resolveDownloadUrl(info, platform: 'android'),
+          assets[0].downloadUrl);
+      expect(UpdateService.resolveDownloadUrl(info, platform: 'macos'),
+          assets[1].downloadUrl);
+      // 没有 Windows 资源时回退到 Release 页面
+      expect(UpdateService.resolveDownloadUrl(info, platform: 'windows'),
+          info.releaseUrl);
+    });
+
+    test('parseReleaseNotesHtml 提取更新说明纯文本', () {
+      const html = '''
+<html><body>
+<div class="release-body">
+  <div data-pjax="true" data-test-selector="body-content" class="markdown-body tmp-my-3">
+    <h2>更新内容</h2>
+    <ul>
+      <li>修复检查更新 HTTP 403</li>
+      <li>API 限流时改用页面兜底</li>
+    </ul>
+    <p>下载对应平台安装包即可。</p>
+  </div>
+</div>
+</body></html>
+''';
+      final notes = UpdateService.parseReleaseNotesHtml(html);
+      expect(notes, contains('更新内容'));
+      expect(notes, contains('修复检查更新 HTTP 403'));
+      expect(notes, contains('API 限流时改用页面兜底'));
+      expect(notes, contains('下载对应平台安装包即可'));
+      expect(notes, isNot(contains('data-test-selector')));
+      expect(notes.split('\n').length, greaterThanOrEqualTo(4));
+    });
+
+    test('页面无更新说明时返回空字符串', () {
+      expect(UpdateService.parseReleaseNotesHtml(''), '');
+      expect(UpdateService.parseReleaseNotesHtml('<html><body>no notes</body></html>'), '');
+    });
+  });
 }
